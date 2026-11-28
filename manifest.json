@@ -1,0 +1,12 @@
+{
+  "name": "Poliseguridad Campo",
+  "short_name": "Poliseguridad",
+  "description": "Captura ligera de reportes de campo con hora protegida y código verificador",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#11161d",
+  "theme_color": "#11161d",
+  "icons": []
+}
