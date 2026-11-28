@@ -1,1 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#11161d" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Poliseguridad Campo</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; background: #11161d; color: #f1f5f9; padding: 12px; }
+    .card { max-width: 520px; margin: 0 auto 14px; background: #1b2430; border-radius: 10px; padding: 14px; border: 1px solid #2d3b4e; }
+    h1 { font-size: 18px; margin: 0 0 10px; color: #facc15; }
+    label { display: block; font-size: 13px; margin-top: 10px; color: #cbd5e1; }
+    select, input, button { width: 100%; padding: 10px; margin-top: 5px; border-radius: 7px; border: 1px solid #3b4d66; font-size: 14px; }
+    select, input { background: #0f151d; color: #fff; }
+    button { background: #eab308; color: #111; font-weight: bold; border: none; cursor: pointer; touch-action: manipulation; }
+    button.sec { background: #2563eb; color: #fff; }
+    button.wa { background: #16a34a; color: #fff; }
+    button.small { width: auto; padding: 6px 10px; font-size: 12px; margin-top: 0; }
+    .meta-bar { font-size: 12px; padding: 8px; border-radius: 6px; background: #0f151d; margin-top: 10px; color: #cbd5e1; }
+    video, canvas { width: 100%; border-radius: 8px; margin-top: 10px; background: #000; display: block; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    .row button { margin-top: 0; }
+    .item { background: #0f151d; padding: 8px; border-radius: 7px; margin-top: 8px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>POLISEGURIDAD • CAMPO</h1>
 
+    <label for="puestoSelect">Puesto / Ubicación</label>
+    <select id="puestoSelect">
+      <option value="Santo Domingo Plaza|Santo Domingo">Santo Domingo Plaza (Santo Domingo)</option>
+      <option value="Hcda. Vilciveinte|Valle Hermoso">Hcda. Vilciveinte (Valle Hermoso)</option>
+      <option value="Prefectura Santo Domingo|Santo Domingo">Prefectura Santo Domingo (Santo Domingo)</option>
+      <option value="Otro">Otro puesto (escribir abajo)</option>
+    </select>
+
+    <input id="puestoCustom" placeholder="Nombre del puesto si eligió Otro" class="hidden" />
+    <input id="ciudadCustom" placeholder="Ciudad / Sector (opcional)" class="hidden" />
+
+    <label for="notaInput">Nota / Novedad</label>
+    <input id="notaInput" value="Todo sin novedad" placeholder="Ej. Todo sin novedad / Ronda completa" />
+
+    <div class="row">
+      <button type="button" id="btnOpenCam" class="sec">Abrir Cámara Aquí</button>
+      <button type="button" id="btnSnapCam" class="hidden">Tomar Foto Ahora</button>
+    </div>
+
+    <video id="videoLive" class="hidden" autoplay playsinline muted></video>
+
+    <label for="cameraInput">O tomar foto / video corto desde cámara</label>
+    <input id="cameraInput" type="file" accept="image/*,video/*" capture="environment" />
+
+    <canvas id="previewCanvas" width="720" height="540"></canvas>
+
+    <div class="row">
+      <button type="button" id="btnWhatsApp" class="wa">Enviar a WhatsApp</button>
+      <button type="button" id="btnSync" class="sec">Subir Pendientes</button>
+    </div>
+
+    <div id="queueInfo" class="meta-bar">Listo para reportar.</div>
+    <div id="queueList"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
