@@ -4,12 +4,12 @@ let db;
 let currentRecord = null;
 let camStream = null;
 let gpsData = { lat: null, lon: null, alt: null };
-let timeState = {
+
+let clockAnchor = {
+  baseEpochMs: Date.now(),
+  basePerfMs: performance.now(),
   offsetMs: 0,
-  hasNetworkSync: false,
-  lastPerfMs: performance.now(),
-  lastTrustedMs: Date.now(),
-  tampered: false
+  hasNetworkSync: false
 };
 
 function openDB() {
@@ -54,11 +54,29 @@ function dbAll(store) {
 
 async function initTimeProtection() {
   const saved = await dbGet("meta", "time_anchor");
+  const nowPerf = performance.now();
+  const nowDevice = Date.now();
+
   if (saved) {
-    timeState.offsetMs = saved.offsetMs || 0;
-    timeState.hasNetworkSync = !!saved.hasNetworkSync;
-    timeState.lastTrustedMs = saved.lastTrustedMs || Date.now();
-    timeState.lastPerfMs = performance.now();
+    clockAnchor.offsetMs = typeof saved.offsetMs === "number" ? saved.offsetMs : 0;
+    clockAnchor.hasNetworkSync = !!saved.hasNetworkSync;
+
+    if (!navigator.onLine && typeof saved.lastGoodEpochMs === "number" && typeof saved.lastDeviceMs === "number") {
+      const deviceDiff = nowDevice - saved.lastDeviceMs;
+      if (deviceDiff < -60000 || deviceDiff > 86400000) {
+        clockAnchor.baseEpochMs = saved.lastGoodEpochMs;
+        clockAnchor.basePerfMs = nowPerf;
+      } else {
+        clockAnchor.baseEpochMs = nowDevice + clockAnchor.offsetMs;
+        clockAnchor.basePerfMs = nowPerf;
+      }
+    } else {
+      clockAnchor.baseEpochMs = nowDevice + clockAnchor.offsetMs;
+      clockAnchor.basePerfMs = nowPerf;
+    }
+  } else {
+    clockAnchor.baseEpochMs = nowDevice;
+    clockAnchor.basePerfMs = nowPerf;
   }
 
   if (navigator.onLine) {
@@ -70,41 +88,33 @@ async function initTimeProtection() {
         const serverMs = new Date(data.datetime).getTime();
         const t1 = performance.now();
         const approxNow = serverMs + (t1 - t0) / 2;
-        timeState.offsetMs = approxNow - Date.now();
-        timeState.hasNetworkSync = true;
-        timeState.lastTrustedMs = approxNow;
-        timeState.lastPerfMs = performance.now();
-        timeState.tampered = false;
-        await dbPut("meta", {
-          key: "time_anchor",
-          offsetMs: timeState.offsetMs,
-          hasNetworkSync: true,
-          lastTrustedMs: timeState.lastTrustedMs
-        });
+
+        clockAnchor.offsetMs = approxNow - Date.now();
+        clockAnchor.hasNetworkSync = true;
+        clockAnchor.baseEpochMs = approxNow;
+        clockAnchor.basePerfMs = performance.now();
       }
     } catch (_) {}
   }
 
-  setInterval(() => {
-    const nowPerf = performance.now();
-    const elapsedMs = nowPerf - timeState.lastPerfMs;
-    const expectedTrustedMs = timeState.lastTrustedMs + elapsedMs;
-    const deviceAdjustedMs = Date.now() + timeState.offsetMs;
-    if (Math.abs(deviceAdjustedMs - expectedTrustedMs) > 90000) {
-      timeState.tampered = true;
-    }
-    timeState.lastPerfMs = nowPerf;
-    timeState.lastTrustedMs = timeState.tampered ? expectedTrustedMs : deviceAdjustedMs;
-  }, 5000);
+  const persistTick = async () => {
+    const currentProtectedMs = getProtectedDate().getTime();
+    await dbPut("meta", {
+      key: "time_anchor",
+      offsetMs: clockAnchor.offsetMs,
+      hasNetworkSync: clockAnchor.hasNetworkSync,
+      lastGoodEpochMs: currentProtectedMs,
+      lastDeviceMs: Date.now()
+    });
+  };
+
+  await persistTick();
+  setInterval(persistTick, 10000);
 }
 
 function getProtectedDate() {
-  const nowPerf = performance.now();
-  const elapsed = nowPerf - timeState.lastPerfMs;
-  const ms = timeState.tampered
-    ? (timeState.lastTrustedMs + elapsed)
-    : (Date.now() + timeState.offsetMs);
-  return new Date(ms);
+  const elapsedMs = Math.max(0, performance.now() - clockAnchor.basePerfMs);
+  return new Date(clockAnchor.baseEpochMs + elapsedMs);
 }
 
 function requestGPS() {
@@ -139,9 +149,11 @@ function loadPuesto() {
 function getSelectedPuesto() {
   const val = document.getElementById("puestoSelect").value;
   if (val === "Otro") {
+    const customPuesto = document.getElementById("puestoCustom").value.trim();
+    const customCiudad = document.getElementById("ciudadCustom").value.trim();
     return {
-      puesto: document.getElementById("puestoCustom").value.trim() || "Puesto Sin Nombre",
-      ciudad: document.getElementById("ciudadCustom").value.trim() || "Santo Domingo"
+      puesto: customPuesto || "Santo Domingo Plaza",
+      ciudad: customCiudad || "Santo Domingo"
     };
   }
   const [puesto, ciudad] = val.split("|");
@@ -233,7 +245,6 @@ async function stampSourceImage(sourceEl, srcW, srcH, mediaType, mediaBlob) {
   ctx.font = "11px Arial";
   ctx.fillText("Foto 100% Real", targetW - 22, 49);
 
-  // Código vertical discreto pegado al borde derecho
   ctx.save();
   ctx.translate(targetW - 10, targetH * 0.52);
   ctx.rotate(-Math.PI / 2);
@@ -300,7 +311,6 @@ async function stampSourceImage(sourceEl, srcW, srcH, mediaType, mediaBlob) {
     displayTime: `${hhmm} — ${dateStr}`,
     coords: coordsText,
     alt: altText,
-    clockTampered: timeState.tampered,
     synced: false,
     blob
   };
@@ -348,10 +358,13 @@ async function shareToWhatsApp() {
     alert("Primero toma una fotografía.");
     return;
   }
-  const files = [new File([currentRecord.blob], `POL_${currentRecord.code}.jpg`, { type: "image/jpeg" })];
+
+  const fileName = `POL_${currentRecord.code}.jpg`;
+  const files = [new File([currentRecord.blob], fileName, { type: "image/jpeg" })];
   if (currentRecord.mediaType === "video" && currentRecord.extraBlob) {
     files.push(new File([currentRecord.extraBlob], `POL_${currentRecord.code}.mp4`, { type: currentRecord.extraBlob.type || "video/mp4" }));
   }
+
   const text =
     `*POLISEGURIDAD - REPORTE*\n` +
     `Puesto: ${currentRecord.puesto} (${currentRecord.ciudad})\n` +
@@ -366,6 +379,22 @@ async function shareToWhatsApp() {
       return;
     } catch (_) {}
   }
+
+  try {
+    const dlUrl = URL.createObjectURL(currentRecord.blob);
+    const link = document.createElement("a");
+    link.href = dlUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+  } catch (_) {}
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); } catch (_) {}
+  }
+
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
 }
 
@@ -388,7 +417,6 @@ async function syncPending() {
         fd.append("timestampIso", r.timestampIso);
         fd.append("coords", r.coords);
         fd.append("alt", r.alt);
-        fd.append("clockTampered", String(r.clockTampered));
         fd.append("photo", r.blob, `${r.code}.jpg`);
         if (r.extraBlob) {
           fd.append("video", r.extraBlob, `${r.code}.mp4`);
