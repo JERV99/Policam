@@ -52,16 +52,19 @@ function dbAll(store) {
   });
 }
 
-async function fetchNetworkEpochMs() {
+async function fetchNetworkEpochMs(timeoutMs = 2500) {
   const endpoints = [
     "https://timeapi.io/api/time/current/zone?timeZone=America%2FGuayaquil",
     "https://worldtimeapi.org/api/timezone/America/Guayaquil"
   ];
 
   for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const t0 = performance.now();
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+      clearTimeout(timer);
       if (!res.ok) continue;
       const data = await res.json();
       const rawDate = data.dateTime || data.datetime;
@@ -70,7 +73,9 @@ async function fetchNetworkEpochMs() {
       if (!Number.isFinite(serverMs)) continue;
       const t1 = performance.now();
       return serverMs + (t1 - t0) / 2;
-    } catch (_) {}
+    } catch (_) {
+      clearTimeout(timer);
+    }
   }
   return null;
 }
@@ -82,6 +87,20 @@ async function saveTimeAnchor(currentMs) {
     lastDeviceMs: Date.now(),
     hasNetworkSync: clockState.hasNetworkSync
   });
+}
+
+async function syncClockWithNetwork(timeoutMs = 2500) {
+  if (!navigator.onLine) return false;
+  const netNow = await fetchNetworkEpochMs(timeoutMs);
+  if (netNow) {
+    clockState.baseEpochMs = netNow;
+    clockState.basePerfMs = performance.now();
+    clockState.lastDeviceMs = Date.now();
+    clockState.hasNetworkSync = true;
+    await saveTimeAnchor(netNow);
+    return true;
+  }
+  return false;
 }
 
 async function initTimeProtection() {
@@ -100,14 +119,7 @@ async function initTimeProtection() {
     clockState.lastDeviceMs = nowDevice;
   }
 
-  if (navigator.onLine) {
-    const netNow = await fetchNetworkEpochMs();
-    if (netNow) {
-      clockState.baseEpochMs = netNow;
-      clockState.basePerfMs = performance.now();
-      clockState.hasNetworkSync = true;
-    }
-  }
+  await syncClockWithNetwork(2500);
 
   const currentMs = getProtectedDate().getTime();
   clockState.baseEpochMs = currentMs;
@@ -122,6 +134,12 @@ async function initTimeProtection() {
     clockState.lastDeviceMs = Date.now();
     await saveTimeAnchor(tickMs);
   }, 5000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && navigator.onLine) {
+      syncClockWithNetwork(2000);
+    }
+  });
 }
 
 function getProtectedDate() {
@@ -200,7 +218,7 @@ function formatCoords(lat, lon) {
 function formatSpanishDate(d) {
   const days = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
   const months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  return `${days[d.getDay()]}${String(d.getDate()).padStart(2, "0")} de ${months[d.getMonth()]}${d.getFullYear()}`;
+  return `${days[d.getDay()]} ${String(d.getDate()).padStart(2, "0")} de ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 async function openLiveCamera() {
@@ -245,6 +263,10 @@ async function stampSourceImage(sourceEl, srcW, srcH, mediaType, mediaBlob) {
 
   ctx.drawImage(sourceEl, 0, 0, targetW, targetH);
 
+  if (navigator.onLine) {
+    await syncClockWithNetwork(1800);
+  }
+
   const nowDeviceMs = Date.now();
   const clockSuspect = detectClockTamper(nowDeviceMs);
   const nowDate = getProtectedDate();
@@ -254,7 +276,26 @@ async function stampSourceImage(sourceEl, srcW, srcH, mediaType, mediaBlob) {
   const nota = document.getElementById("notaInput").value.trim() || "Todo sin novedad";
   const code = genCode14();
   const coordsText = formatCoords(gpsData.lat, gpsData.lon);
-  const altText = gpsData.alt !== null ? `${gpsData.alt.toFixed(1)}m` : "N/D";  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(targetW - 165, 14, 151, 42); ctx.fillStyle = "#ffffff"; ctx.font = "bold 15px Arial"; ctx.textAlign = "right"; ctx.fillText("Poliseguridad", targetW - 22, 33); ctx.font = "11px Arial"; ctx.fillText("Foto 100\% Real", targetW - 22, 49);  ctx.save(); ctx.translate(targetW - 10, targetH * 0.52); ctx.rotate(-Math.PI / 2); ctx.fillStyle = "rgba(0,0,0,0.42)"; ctx.fillRect(-125, -9, 250, 18); ctx.fillStyle = "#f8fafc"; ctx.font = "10px monospace"; ctx.textAlign = "center"; ctx.fillText(`🛡 ${code}  Poliseguridad Verified`, 0, 3);
+  const altText = gpsData.alt !== null ? `${gpsData.alt.toFixed(1)}m` : "N/D";
+
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.fillRect(targetW - 165, 14, 151, 42);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 15px Arial";
+  ctx.textAlign = "right";
+  ctx.fillText("Poliseguridad", targetW - 22, 33);
+  ctx.font = "11px Arial";
+  ctx.fillText("Foto 100% Real", targetW - 22, 49);
+
+  ctx.save();
+  ctx.translate(targetW - 10, targetH * 0.52);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = "rgba(0,0,0,0.42)";
+  ctx.fillRect(-125, -9, 250, 18);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "10px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(`🛡 ${code}  Poliseguridad Verified`, 0, 3);
   ctx.restore();
 
   const boxX = 18;
@@ -291,5 +332,214 @@ async function stampSourceImage(sourceEl, srcW, srcH, mediaType, mediaBlob) {
 
   ctx.fillStyle = "#f8fafc";
   ctx.font = "13px Arial";
-  ctx.fillText(`▪ Puesto: ${puesto}`, boxX + 12, boxY + 125); ctx.fillText(`▪ ${ciudad} • ${nota}`, boxX + 12, boxY + 145); ctx.fillText(`▪ ${coordsText}`, boxX + 12, boxY + 165);
-  ctx.fillText(`▪ Altitud ${altText}`, boxX + 12, boxY + 185);  const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.78)); const buf = await blob.arrayBuffer(); const hash = await sha256Hex(buf);  currentRecord = { code, hash, mediaType: mediaType \vert{}\vert{} "image", extraBlob: mediaBlob \vert{}\vert{} null, puesto, ciudad, nota, timestampIso: nowDate.toISOString(), displayTime: `${
+  ctx.fillText(`▪ Puesto: ${puesto}`, boxX + 12, boxY + 125);
+  ctx.fillText(`▪ ${ciudad} • ${nota}`, boxX + 12, boxY + 145);
+  ctx.fillText(`▪ ${coordsText}`, boxX + 12, boxY + 165);
+  ctx.fillText(`▪ Altitud ${altText}`, boxX + 12, boxY + 185);
+
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.78));
+  const buf = await blob.arrayBuffer();
+  const hash = await sha256Hex(buf);
+
+  currentRecord = {
+    code,
+    hash,
+    mediaType: mediaType || "image",
+    extraBlob: mediaBlob || null,
+    puesto,
+    ciudad,
+    nota,
+    timestampIso: nowDate.toISOString(),
+    displayTime: `${hhmm} — ${dateStr}`,
+    coords: coordsText,
+    alt: altText,
+    clockSuspect,
+    synced: false,
+    blob
+  };
+
+  await dbPut("reports", currentRecord);
+  renderQueue();
+  syncPending();
+}
+
+async function snapFromLiveCamera() {
+  const video = document.getElementById("videoLive");
+  if (!video.videoWidth) return;
+  await stampSourceImage(video, video.videoWidth, video.videoHeight, "image", null);
+  stopLiveCamera();
+}
+
+async function processMedia(file) {
+  if (!file) return;
+  requestGPS();
+
+  if (file.type && file.type.startsWith("video/")) {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    video.src = url;
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadeddata = async () => {
+      await stampSourceImage(video, video.videoWidth, video.videoHeight, "video", file);
+      URL.revokeObjectURL(url);
+    };
+    return;
+  }
+
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = async () => {
+    await stampSourceImage(img, img.width, img.height, "image", null);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
+async function shareToWhatsApp() {
+  if (!currentRecord) {
+    alert("Primero toma una fotografía.");
+    return;
+  }
+
+  const fileName = `POL_${currentRecord.code}.jpg`;
+  const files = [new File([currentRecord.blob], fileName, { type: "image/jpeg" })];
+  if (currentRecord.mediaType === "video" && currentRecord.extraBlob) {
+    files.push(new File([currentRecord.extraBlob], `POL_${currentRecord.code}.mp4`, { type: currentRecord.extraBlob.type || "video/mp4" }));
+  }
+
+  const text =
+    `*POLISEGURIDAD - REPORTE*\n` +
+    `Puesto: ${currentRecord.puesto} (${currentRecord.ciudad})\n` +
+    `Hora: ${currentRecord.displayTime}${currentRecord.clockSuspect ? " (REVISAR RELOJ)" : ""}\n` +
+    `GPS: ${currentRecord.coords}\n` +
+    `Nota: ${currentRecord.nota}\n` +
+    `Código: ${currentRecord.code}`;
+
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files, title: "Reporte Poliseguridad", text });
+      return;
+    } catch (_) {}
+  }
+
+  try {
+    const dlUrl = URL.createObjectURL(currentRecord.blob);
+    const link = document.createElement("a");
+    link.href = dlUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+  } catch (_) {}
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); } catch (_) {}
+  }
+
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+}
+
+async function syncPending() {
+  if (!navigator.onLine) {
+    renderQueue();
+    return;
+  }
+  const all = await dbAll("reports");
+  for (const r of all) {
+    if (!r.synced && APPS_SCRIPT_URL) {
+      try {
+        const fd = new FormData();
+        fd.append("code", r.code);
+        fd.append("hash", r.hash);
+        fd.append("mediaType", r.mediaType || "image");
+        fd.append("puesto", r.puesto);
+        fd.append("ciudad", r.ciudad);
+        fd.append("nota", r.nota);
+        fd.append("timestampIso", r.timestampIso);
+        fd.append("coords", r.coords);
+        fd.append("alt", r.alt);
+        fd.append("clockSuspect", String(!!r.clockSuspect));
+        fd.append("photo", r.blob, `${r.code}.jpg`);
+        if (r.extraBlob) {
+          fd.append("video", r.extraBlob, `${r.code}.mp4`);
+        }
+
+        const res = await fetch(APPS_SCRIPT_URL, { method: "POST", body: fd });
+        if (res.ok) {
+          r.synced = true;
+          await dbPut("reports", r);
+        }
+      } catch (_) {}
+    }
+  }
+  renderQueue();
+}
+
+async function renderQueue() {
+  const all = (await dbAll("reports")).reverse();
+  const pendingCount = all.filter((r) => !r.synced).length;
+  document.getElementById("queueInfo").textContent =
+    pendingCount > 0
+      ? `Reportes en espera de envío al registro: ${pendingCount}`
+      : "Registro al día.";
+
+  const box = document.getElementById("queueList");
+  if (!all.length) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = all.slice(0, 10).map((r) => `
+    <div class="item">
+      <div>
+        <b>${r.code}</b> • ${r.puesto}<br>
+        <span>${r.displayTime}</span>
+      </div>
+      <button type="button" class="small sec" data-code="${r.code}">Ver</button>
+    </div>
+  `).join("");
+
+  box.querySelectorAll("button[data-code]").forEach((btn) => {
+    btn.addEventListener("click", () => loadFromHistory(btn.getAttribute("data-code")));
+  });
+}
+
+async function loadFromHistory(code) {
+  const rec = await dbGet("reports", code);
+  if (!rec) return;
+  currentRecord = rec;
+  const img = new Image();
+  const url = URL.createObjectURL(rec.blob);
+  img.onload = () => {
+    const canvas = document.getElementById("previewCanvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
+document.getElementById("puestoSelect").addEventListener("change", savePuesto);
+document.getElementById("btnOpenCam").addEventListener("click", openLiveCamera);
+document.getElementById("btnSnapCam").addEventListener("click", snapFromLiveCamera);
+document.getElementById("cameraInput").addEventListener("change", (e) => processMedia(e.target.files[0]));
+document.getElementById("btnWhatsApp").addEventListener("click", shareToWhatsApp);
+document.getElementById("btnSync").addEventListener("click", syncPending);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
+
+window.addEventListener("online", () => { initTimeProtection(); syncPending(); });
+
+(async () => {
+  await openDB();
+  loadPuesto();
+  await initTimeProtection();
+  requestGPS();
+  renderQueue();
+})();
